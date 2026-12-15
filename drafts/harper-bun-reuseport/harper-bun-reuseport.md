@@ -1,38 +1,42 @@
 ---
-title: "One Listen Option, Three Times the Throughput: Harper on Bun"
+title: "Port Sharing Across Worker Threads in Bun: Effects on Harper HTTP Throughput"
 date: 2026-12-15
 categories: [Software, Performance]
 tags: ["harper", "bun", "nodejs", "performance", "benchmarking", "open-source"]
-description: "Harper on Bun was serving HTTP from one worker thread out of four. One option on one listen call fixed it, once Bun fixed its side. Numbers, dead ends, and caveats."
+description: "Harper on Bun served HTTP from one of four worker threads. With reusePort honored by node:http and passed by Harper, read throughput rose from 13,430 to 43,872 ops/s. Method, results, and limitations."
 ---
 
-[Harper](https://github.com/HarperFast/harper) is a database, cache, and application server in a single process. It runs on Node.js and on [Bun](https://bun.com). I wanted to know which one was faster, so I ran the same load against both. Bun came in at 9,415 reads per second. Node came in at 39,531.
+**Summary.** [Harper](https://github.com/HarperFast/harper), a database, cache, and application server contained in a single process, was measured under Node.js and [Bun](https://bun.com). Under Bun, only one of four worker threads was found to accept HTTP connections. The limitation was traced to two causes: the `reusePort` option was not passed by Harper, and it was ignored by Bun's `node:http` implementation. The second cause has been corrected in Bun's pre-release (canary) build. When the first was corrected in Harper, read-only throughput on the same Bun build increased from 13,430 to 43,872 operations per second, a factor of 3.3. Failures already present in Harper's integration suite were not addressed by this work.
 
-A gap of four times is not a runtime being a bit slower. Something was wrong.
+## Background
 
-## One Worker Doing All the Work
+Harper distributes HTTP requests over a pool of worker threads. For a port to be shared by several threads on Linux, each listening socket must be opened with `SO_REUSEPORT`, after which incoming connections are distributed among the sockets by the kernel. In Node.js this behavior is requested through the `reusePort` option of `server.listen()`.
 
-I gave Harper four worker threads. Under Node, all four listen on the HTTP port and the kernel spreads connections across them. Under Bun, `ss` showed one listener. One thread used 14.65 CPU-seconds during a 15-second load. The other three used less than half a second each.
+Under Bun, Harper's main HTTP port is served through Bun's `node:http` compatibility layer rather than through the native `Bun.serve` interface. This arrangement had already been documented by the Harper maintainers in [harper#2355](https://github.com/HarperFast/harper/issues/2355), in which measurements were invited as a condition for reopening the question of performance.
 
-The reason is a small chain of events:
+## Observed Behavior
 
-- Harper serves its main port through `node:http` under Bun. The Harper team had already written this up in [harper#2355](https://github.com/HarperFast/harper/issues/2355).
-- To share a port between threads, each `listen()` call has to ask for it with `reusePort`. Harper's Bun path did not ask.
-- So the first worker took the port, and the rest got `EADDRINUSE` and carried on without it.
+In an initial comparison with four worker threads, 9,415 read operations per second were recorded under Bun 1.3.6, against 39,531 under Node.js 24.11.0.
 
-## The Obvious Fix, and Why It Was the Wrong One
+The listening sockets were then examined with `ss`. Four listeners were present under Node.js; one was present under Bun. CPU time per thread was recorded during a separate 15-second load under Bun. A single HTTP thread consumed 14.65 CPU-seconds, while the remaining three consumed 0.37, 0.32, and 0.19.
 
-Bun has its own native server, `Bun.serve`, and it does share ports. So my first attempt moved Harper onto it: a WebSocket adapter, streaming responses, a new shutdown path.
+The `reusePort` option was not passed in the portion of Harper that opens listeners under Bun. The port was therefore bound by the first worker to request it. The resulting `EADDRINUSE` errors in the other workers were treated as expected, and startup continued.
 
-It worked, in the sense that all four workers were serving. On Bun 1.3.6 it was also slower than the single worker it replaced, 6,259 reads per second against 9,415. In the integration suite 20 failing tests started passing, but 25 passing ones started failing. I committed it as evidence and stopped.
+## Port Sharing in Bun
 
-## The Fix Was Already on Its Way
+The behavior of Bun was isolated with a small program in which four threads listen on one port and 400 requests are counted by the thread that answers.
 
-The better question was why `node:http` could not share the port. I wrote a short probe: four threads, one port, 400 requests, count who answers. On Bun 1.4.5, the latest release, passing `reusePort` to `node:http` did nothing. The same option on `node:net` worked.
+| Bun version | Interface | Requests answered, by thread |
+|---|---|---|
+| 1.4.5 (current release) | `node:http` | 400, 0, 0, 0 |
+| 1.4.5 (current release) | `node:net` | 111, 93, 105, 91 |
+| 1.5.0 canary | `node:http` | 98, 117, 98, 87 |
 
-Someone had beaten me to it. [bun#43690](https://github.com/oven-sh/bun/issues/43690) describes exactly that, and the fix merged on December 4 in [bun#46528](https://github.com/oven-sh/bun/pull/46528). On the canary build, the same probe gives 98, 117, 98, and 87 requests per thread.
+In version 1.4.5 the option is honored by `node:net` but ignored by `node:http`. The defect had been reported independently in [bun#43690](https://github.com/oven-sh/bun/issues/43690), and a correction was merged on December 4, 2026, in [bun#46528](https://github.com/oven-sh/bun/pull/46528).
 
-That left Harper's half, which is one option on one `listen()` call:
+## Modification to Harper
+
+With the correction in Bun, a single additional option was required in Harper:
 
 ```ts
 server.listen({
@@ -42,54 +46,78 @@ server.listen({
 });
 ```
 
-On Bun versions that ignore the option, nothing changes. One worker serves, as before.
+Four listeners were observed after the change on the canary build. On Bun 1.4.5, where the option is ignored, one listener was observed, as before.
 
-## The Numbers
+## Experimental Method
 
-Operations per second, median of three runs:
+Throughput was measured with the YCSB-style load generator included in the Harper repository. Operations were issued over Harper's REST interface in a closed loop on 64 connections. The data set consisted of 200,000 records of ten 100-byte fields, keys were drawn from a Zipfian distribution, and 300,000 operations were issued per workload. RocksDB was used for storage.
 
-| Setup | Reads only | 95% reads, 5% updates | Four chained reads | Half read-modify-write |
+All measurements were made on one machine, an AMD Ryzen 9 5950X running Linux. Harper was restricted to CPUs 0–3 with four worker threads, and the load generator was restricted to CPUs 6–13. Harper was built from commit `a6de3e1b3`, and the Bun canary build was `1.5.0-canary.1+be938fd23`. Each configuration was run three times, and medians are reported with minima and maxima in parentheses.
+
+Four workloads were used:
+
+- **C:** reads only
+- **B:** 95% reads and 5% updates
+- **Chain-4:** four dependent reads per request
+- **F:** 50% reads and 50% read-modify-write operations
+
+## Results
+
+Throughput in operations per second is given in Table 1. No request errors were recorded in any run.
+
+**Table 1.** Median throughput of three runs, with range.
+
+| Configuration | C | B | Chain-4 | F |
 |---|---:|---:|---:|---:|
-| Bun 1.3.6, Harper as is | 9,415 | 8,035 | 6,793 | 4,125 |
-| Bun canary, Harper as is | 13,430 | 11,877 | 9,717 | 6,310 |
-| **Bun canary, Harper + `reusePort`** | **43,872** | **38,509** | **30,764** | **17,821** |
-| Node 24, `node:http` | 39,531 | 34,945 | 29,194 | 16,508 |
-| Node 24, uWebSockets.js | 50,558 | 42,651 | 34,902 | 19,222 |
+| Bun 1.3.6, unmodified Harper | 9,415 (9,374–9,679) | 8,035 (7,997–8,067) | 6,793 (6,761–6,906) | 4,125 (4,123–4,134) |
+| Bun canary, unmodified Harper | 13,430 (13,304–13,448) | 11,877 (11,676–11,968) | 9,717 (9,307–9,799) | 6,310 (6,143–6,469) |
+| **Bun canary, `reusePort`** | **43,872** (40,169–45,756) | **38,509** (38,276–40,227) | **30,764** (30,048–32,150) | **17,821** (16,915–18,301) |
+| Node.js, `node:http` | 39,531 (38,666–40,544) | 34,945 (34,794–36,189) | 29,194 (29,164–29,300) | 16,508 (15,949–16,653) |
+| Node.js, uWebSockets.js | 50,558 (47,123–51,043) | 42,651 (42,139–42,794) | 34,902 (34,739–36,061) | 19,222 (19,150–20,062) |
 
-Two changes are stacked in there. Moving from Bun 1.3.6 to canary, with Harper untouched, is worth 1.4 times on reads. The one option on top of that is worth another 3.3 times on reads, and 2.8 times on the write-heavy mix.
+Two effects can be separated. The change from Bun 1.3.6 to the canary build, with Harper unmodified, accounted for a factor of 1.4 on workload C. The addition of `reusePort` on the canary build accounted for further factors of 3.3 on C, 3.2 on B, 3.2 on Chain-4, and 2.8 on F. On workload C, median read latency was reduced from 4.45 ms to 1.15 ms, and the 99th percentile from 10.68 ms to 6.44 ms.
 
-I went back to check two more things in a second session: the current Bun release, and whether `Bun.serve` deserved another chance on canary. Other programs were using the machine by then, so I alternated the setups and compare them only with each other. The repo has the full table, Node included:
+### Comparison With `Bun.serve`
 
-| Setup | Reads only | 95% reads, 5% updates | Four chained reads | Half read-modify-write |
+An alternative design, in which Harper's main port was moved to `Bun.serve`, was implemented first. Connections were accepted by all four workers, but on Bun 1.3.6 throughput on workload C fell from 9,415 to 6,259 operations per second. In the integration suite, 25 tests newly failed and 20 newly passed. The design was set aside.
+
+It was measured again on the canary build in a second session, together with Bun 1.4.5. Other programs were active on the machine during that session, so the configurations were alternated within each repetition. The values in Table 2 should be compared only with one another.
+
+**Table 2.** Median throughput of three alternating runs, with range.
+
+| Configuration | C | B | Chain-4 | F |
 |---|---:|---:|---:|---:|
-| Bun 1.4.5, same patch, option ignored | 11,757 | 10,822 | 8,625 | 5,028 |
-| **Bun canary, Harper + `reusePort`** | **43,817** | **38,194** | **30,034** | **17,695** |
-| Bun canary, Harper on `Bun.serve` | 38,213 | 32,115 | 26,861 | 15,781 |
+| Bun 1.4.5, `reusePort` ignored | 11,757 (11,382–11,912) | 10,822 (7,976–10,982) | 8,625 (5,041–8,651) | 5,028 (4,039–5,655) |
+| **Bun canary, `reusePort`** | **43,817** (43,677–44,175) | **38,194** (33,442–39,666) | **30,034** (19,826–30,831) | **17,695** (16,307–18,154) |
+| Bun canary, `Bun.serve` | 38,213 (33,318–38,765) | 32,115 (31,397–32,649) | 26,861 (26,616–27,961) | 15,781 (12,460–16,209) |
 
-The fix repeated within 1% on reads. The current release still has one worker serving, and the numbers show it. `Bun.serve` surprised me: the same code that managed 6,259 reads per second on 1.3.6 now does far better. It is still behind the one-option fix.
+The median for workload C under `reusePort` was reproduced to within 1%. The `Bun.serve` design was considerably faster on the canary build than on 1.3.6, but its medians remained below those of the `reusePort` modification on all four workloads.
 
-Read these with some care:
+## Effect on the Integration Suite
 
-- Canary is a pre-release build. The numbers may move before 1.5 ships.
-- This is one machine, a Ryzen 9 5950X, with Harper held to four cores and the load generator running on others.
-- On reads, the patched Bun runs overlap the `node:http` runs. I would call those two close, not call a winner. Node with uWebSockets.js is still the fastest way to run Harper here.
+Harper's integration suite, comprising 3,494 tests, was run on the canary build with and without the modification. In both cases 3,423 tests passed, 12 did not, and 58 were skipped. **Tests that were already failing were not repaired as part of this work.** The two sets of 12 differ as follows:
 
-## What I Did Not Fix
+- **Ten tests did not pass in either case.** Three of these failures were caused by another program on the test machine that occupied the MQTT port. The other seven were not diagnosed.
+- **Two tests passed only with the modification.** More than one serving worker is required by both.
+- **Two tests failed only with the modification.** Both assert that a single worker serves requests under Bun, which is no longer the case. They have not been updated.
 
-Harper's integration suite has 3,494 tests. On Bun canary, 12 do not pass, **with or without this change**. I did not fix the tests that were already broken.
+## Limitations
 
-The totals match, but the lists differ slightly:
+- The canary build is a pre-release, and its performance may change before version 1.5 is released.
+- A single machine was used, with the client and the server on the same host.
+- The Node.js and Bun 1.3.6 rows of Table 1 were measured one day before the canary rows, with the same settings.
+- On workload C in Table 1, the ranges for modified Harper on Bun and for Node.js with `node:http` overlap. No claim of superiority is made between them. The highest medians were obtained with Node.js and uWebSockets.js.
+- The modification was not tested on macOS or Windows, where the option remains disabled.
+- The integration suite was not run for the `Bun.serve` design on the canary build.
 
-- **Ten do not pass either way.** Three of them fail because another program on my machine holds the MQTT port. I have not diagnosed the other seven.
-- **Two now pass.** They need more than one worker serving.
-- **Two now fail.** They assert that only one worker serves under Bun, which is the thing this change is meant to end. They need updating, and I have not done that.
+## Conclusion
 
-I also have not tested this on macOS or Windows. The option stays off there.
+The low throughput of Harper under Bun was explained largely by the use of one worker thread where four were available. Once port sharing was honored by Bun's `node:http` and requested by Harper, throughput comparable to that of Node.js with `node:http` was obtained. The benefit depends on a Bun version newer than 1.4.5.
 
-## Where the Code Is
+## Availability
 
-The patch, the probes, the benchmark runner, and the raw results behind every number are at [irjudson/harper-bun-reuseport](https://github.com/irjudson/harper-bun-reuseport). To check your own Bun, run `MODE=http bun probes/reuseport.ts` and see how many threads answer.
+The modification, the test programs, the benchmark runner, and the raw results are available at [irjudson/harper-bun-reuseport](https://github.com/irjudson/harper-bun-reuseport). Whether a given Bun version honors the option can be determined by running `MODE=http bun probes/reuseport.ts`.
 
-I worked through this with [Claude Code](https://claude.com/claude-code), which ran the benchmarks and wrote the patch. Its first fix was the wrong one. The benchmark and the full test suite caught that.
+## Acknowledgments
 
-Thanks to the Bun team for the fix, to [rhwinter](https://github.com/rhwinter) for the clear bug report, and to the Harper team for writing down how their transport works. If you run Harper on Bun and can try this on your own hardware, I would like to see your numbers.
+The defect in Bun was reported by [rhwinter](https://github.com/rhwinter) and corrected by the Bun maintainers. The transport design of Harper was documented by its maintainers. [Claude Code](https://claude.com/claude-code) was used to run the experiments, to write the modification, and to prepare this article.
