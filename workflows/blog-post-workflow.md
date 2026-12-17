@@ -30,8 +30,8 @@ Claude produces:
 **Blog Post Content:**
 - 600-1500 words (depending on topic)
 - Clear structure with headers
-- Engaging opening and strong closing
-- Proper voice (technical but accessible, Ivan's style)
+- Summary first, findings and numbers up front
+- Technical-report register (see Voice under Content Guidelines)
 
 **SEO Metadata:**
 - SEO-optimized title
@@ -175,11 +175,20 @@ Short posts (300-500 words) about something noticed or learned
 
 ## Content Guidelines
 
-### Voice
-- **Technical but accessible** - Explain concepts clearly, avoid unnecessary jargon
-- **Direct and honest** - Ivan's style is straightforward, not marketing-y
-- **Data-informed** - Back claims with examples, metrics, or experience
-- **Practical** - Focus on what works, not theory for theory's sake
+### Voice — technical-report register (updated 2026-12-17)
+
+All posts are written in technical-report register. Model posts:
+`_posts/2026-12-15-harper-bun-reuseport.md` and
+`_posts/2026-12-17-harper-schema-migrations-without-losing-data.md`.
+
+- **Summary paragraph first** - the key facts and numbers up front, limitations noted
+- **Passive voice** - "was measured", "was observed"; no first-person narrative
+- **Sections** - background / observed behavior / design / method / results / fault testing / limitations / availability, as the content requires
+- **Every claim backed** - a number, a command output, or a citation; anything unverified is marked as such
+- **Limitations stated plainly** - what was not tested, what is not claimed
+- **No marketing voice** - no hype, no calls to action, no rhetorical questions
+
+Do not use the older casual "technical but accessible" style for posts.
 
 ### Length
 - **Short posts:** 300-500 words (quick observations)
