@@ -1,6 +1,6 @@
 ---
 title: "Terraprint: Drone Survey Planning and 3D-Printed Terrain in One Pipeline"
-date: 2026-12-17
+date: 2026-12-22
 categories: [Projects, Hardware]
 tags: [drones, photogrammetry, 3d-printing, gis, opendronemap, terrain, agtech, buffalo-jump-forge]
 description: "Terraprint plans drone surveys, pushes WPML missions over USB to an iPhone, and turns elevation data into watertight, printer-sized STL tiles. The design."

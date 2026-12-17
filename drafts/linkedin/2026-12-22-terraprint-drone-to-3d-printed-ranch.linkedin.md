@@ -10,7 +10,7 @@ Computed with the planner's own grid function at its defaults (80 m altitude, 80
 The estimate is distance at cruise speed; battery capacity is not modeled. The terrain side wraps TouchTerrain, Earth Engine and GDAL in Docker, repairs meshes to watertight with trimesh, and tiles STLs to printer profiles — the included one is for a 400×400 mm bed.
 
 The design, the per-waypoint WPML, and the derived numbers are in the article:
-https://irjudson.org/projects/hardware/2026/12/17/terraprint-drone-to-3d-printed-ranch.html
+https://irjudson.org/projects/hardware/2026/12/22/terraprint-drone-to-3d-printed-ranch.html
 
 The source is public:
 https://github.com/irjudson/terraprint
