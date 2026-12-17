@@ -3,7 +3,7 @@ title: "Terraprint: Drone Survey Planning and 3D-Printed Terrain in One Pipeline
 date: 2026-12-17
 categories: [Projects, Hardware]
 tags: [drones, photogrammetry, 3d-printing, gis, opendronemap, terrain, agtech, buffalo-jump-forge]
-description: "Terraprint plans drone surveys, pushes WPML missions over USB to an iPhone, and turns elevation data into watertight, printer-sized STL tiles. Design and numbers."
+description: "Terraprint plans drone surveys, pushes WPML missions over USB to an iPhone, and turns elevation data into watertight, printer-sized STL tiles. The design."
 ---
 
 **Summary.** Terraprint is an open pipeline with two halves: a terrain side that turns a place name, bounding box or GeoTIFF into watertight STL tiles sized to a 3D printer's bed, and a drone side that plans photogrammetry surveys and pushes the missions over USB into the flight app on an iPhone — no cloud, no Wi-Fi. For reconstruction it generates five passes per survey, one nadir and four 45-degree obliques, with the gimbal angle commanded at every waypoint. At its default settings, a 50-acre square area comes to 228 waypoints and about 9 minutes of flight per pass; a 640-acre square comes to 4,320 waypoints and about 173 minutes per pass. The source is public at [irjudson/terraprint](https://github.com/irjudson/terraprint).
