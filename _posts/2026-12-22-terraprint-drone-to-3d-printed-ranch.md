@@ -37,7 +37,7 @@ The mission format is WPML, DJI's waypoint-mission XML (namespace `www.dji.com/w
 For reconstruction, photogrammetry pipelines produce more accurate models when oblique imagery is added to nadir imagery. Terraprint therefore generates five missions per survey:
 
 | Pass | Gimbal pitch | Heading mode |
-|---|---:|---|
+|:---|:---|:---|
 | nadir | −90° | `followWayline` |
 | north | −45° | `fixed`, 0° |
 | east | −45° | `fixed`, 90° |
@@ -73,11 +73,11 @@ Photogrammetry mode generates all five KMZs and pushes them in a single USB sess
 The following was computed with the planner's own grid function at its defaults: 80 m altitude, 80% front and side overlap, 8 m/s, and the default camera model (82.1° × 61.9° field of view, a 139 × 96 m ground footprint at 80 m, 19.2 m between photos along track). Square areas were used; a real polygon will differ.
 
 | Area | Waypoints per pass | Flight time per pass | Five passes |
-|---|---:|---:|---:|
+|:---|:---|:---|:---|
 | 50 acres | 228 | ~9 min | ~46 min |
 | 640 acres | 4,320 | ~173 min | ~14 h |
 
-The time estimate is distance at cruise speed; the planner does not model battery capacity, so battery counts and swap time are not included. A full section is a multi-day project. A small test area is the place to start.
+The time estimate is distance at cruise speed; the planner does not model battery capacity, so battery counts and swap time are not included. A full section is a multi-day project; a small test area is the recommended starting point.
 
 ## Reconstruction
 
